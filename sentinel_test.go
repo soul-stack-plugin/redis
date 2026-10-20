@@ -435,6 +435,46 @@ func TestApplySentinel_MonitorIdempotent(t *testing.T) {
 	}
 }
 
+// The same no-op, with SENTINEL MASTER answered the way go-redis hands it over under
+// RESP3 (its default): a map, not a flat array. Printed as "map[…]" the reply lost
+// its "ip" and every run re-added the monitor (NIM-1034).
+func TestApplySentinel_MonitorIdempotent_RESP3Map(t *testing.T) {
+	conn := &sentinelConn{
+		masterExists: true,
+		masterReply: stringifyResult(map[any]any{
+			"name": "mymaster", "ip": "10.0.0.1", "port": "6379", "quorum": "2", "flags": "master",
+		}),
+		configReply: map[string]string{},
+	}
+	m := sentinelModule(conn)
+	stream := &applyStream{}
+
+	err := m.sentinel().Apply(&pluginv1.ApplyRequest{
+		State: "monitored",
+		Params: mustStruct(t, map[string]any{
+			"addr":        "127.0.0.1:26379",
+			"master_name": "mymaster",
+			"monitor":     map[string]any{"ip": "10.0.0.1", "port": 6379, "quorum": 2},
+		}),
+	}, stream)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if fin := stream.final(); fin == nil || fin.Failed || fin.Changed {
+		t.Fatalf("want an unchanged success on a matching monitor, got %+v", fin)
+	}
+	if hasCall(conn.calls, "SENTINEL", "REMOVE") || hasCall(conn.calls, "SENTINEL", "MONITOR") {
+		t.Errorf("a matching monitor was re-added: %v", conn.calls)
+	}
+}
+
+func TestStringifyResult_MapAsSortedPairs(t *testing.T) {
+	in := map[any]any{"port": "6379", "ip": "10.0.0.1"}
+	if got := stringifyResult(in); got != "ip 10.0.0.1 port 6379" {
+		t.Errorf("stringifyResult(%v) = %q, want %q", in, got, "ip 10.0.0.1 port 6379")
+	}
+}
+
 // --- Apply sentinel: change address master -> REMOVE + MONITOR (readd) ---
 
 func TestApplySentinel_MonitorReadd(t *testing.T) {

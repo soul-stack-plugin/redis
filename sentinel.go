@@ -346,10 +346,10 @@ func reconcileGlobals(ctx context.Context, conn redisConn, globals map[string]st
 	return changed, nil
 }
 
-// sentinelMaster reads SENTINEL MASTER <name> into the map field->value. Answer Redis
-// - flat array [field, value,...]; redisConn.Do stringifies it as
-// join with a space, so we parse pairs of tokens. If master is unknown (Redis
-// responds with the error "No such master") - return nil (for action=add).
+// sentinelMaster reads SENTINEL MASTER <name> into the map field->value. Redis answers
+// with a flat array under RESP2 and a map under RESP3; redisConn.Do prints either as
+// "field value …" joined with spaces, so we parse pairs of tokens. If master is unknown
+// (Redis responds with the error "No such master") - return nil (for action=add).
 func sentinelMaster(ctx context.Context, conn redisConn, name string) (map[string]string, error) {
 	res, err := conn.Do(ctx, "SENTINEL", "MASTER", name)
 	if err != nil {
@@ -365,7 +365,8 @@ func sentinelMaster(ctx context.Context, conn redisConn, name string) (map[strin
 }
 
 // sentinelConfigGet reads SENTINEL CONFIG GET <param> -> value or "" (carry
-// sentinel_config_get). The answer is the pair [param, value]; "" if the parameter is empty/no.
+// sentinel_config_get). The answer is the pair param/value (an array under RESP2, a map
+// under RESP3, printed alike by redisConn.Do); "" if the parameter is empty/no.
 func sentinelConfigGet(ctx context.Context, conn redisConn, param string) (string, error) {
 	res, err := conn.Do(ctx, "SENTINEL", "CONFIG", "GET", param)
 	if err != nil {

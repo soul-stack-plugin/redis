@@ -37,6 +37,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/redis/go-redis/v9"
@@ -421,6 +422,12 @@ func (r *realConn) Close() error { return r.c.Close() }
 // stringifyResult converts Redis response to string for Output. Scalar → as-is,
 // array → join with space (best-effort; command/config commands return simple
 // responses: OK / PONG / value).
+//
+// A map → "key value …" with sorted keys: the field/value pairing the same reply has
+// under RESP2, in key order rather than the server's. go-redis v9 speaks RESP3 by
+// default and decodes a map reply as map[any]any — SENTINEL MASTER and SENTINEL CONFIG
+// GET among them; printed with %v it became "map[…]", the pairing that sentinelMaster
+// relies on found no "ip", and every run re-added the monitor (NIM-1034).
 func stringifyResult(res any) string {
 	switch v := res.(type) {
 	case nil:
@@ -431,6 +438,20 @@ func stringifyResult(res any) string {
 		parts := make([]string, 0, len(v))
 		for _, e := range v {
 			parts = append(parts, fmt.Sprintf("%v", e))
+		}
+		return strings.Join(parts, " ")
+	case map[any]any:
+		pairs := make(map[string]string, len(v))
+		keys := make([]string, 0, len(v))
+		for k, e := range v {
+			key := fmt.Sprintf("%v", k)
+			pairs[key] = stringifyResult(e)
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, 2*len(keys))
+		for _, k := range keys {
+			parts = append(parts, k, pairs[k])
 		}
 		return strings.Join(parts, " ")
 	default:
